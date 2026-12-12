@@ -595,12 +595,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun playSingleWavFile(path: String) {
         stopAudioPlayer()
         try {
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(path)
-                prepare()
-                start()
+            val file = File(path)
+            if (!file.exists()) {
+                errorMessage = "ملف الصوت غير موجود: $path"
+                return
             }
-        } catch (_: Exception) {
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepareAsync()
+                setOnPreparedListener { mp ->
+                    mp.start()
+                }
+                setOnError { _, what, extra ->
+                    errorMessage = "تعذر تشغيل ملف الصوت ($what, $extra)"
+                    true
+                }
+            }
+        } catch (e: Exception) {
+            errorMessage = "تعذر تشغيل الصوت: ${e.message}"
         }
     }
 
@@ -659,30 +671,49 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             previewTimeSec = 0.0
         }
 
-        // Start mixed preview WAV audio
+        // Start mixed preview WAV audio with proper lifecycle and error handling
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val sampleRate = 22050
                 val pcm = CinemaRenderer.mixMasterAudioPcm16(
                     timeline = timeline,
-                    sampleRate = 44100,
+                    sampleRate = sampleRate,
                     musicLevel = if (useMusic) musicLevel else 0f,
                     muteVoiceover = !useVoiceover
                 )
-                val wavBytes = CinemaRenderer.pcm16ToWavBytes(pcm, 44100)
+                val wavBytes = CinemaRenderer.pcm16ToWavBytes(pcm, sampleRate)
                 val tempWav = File(getApplication<Application>().cacheDir, "preview_master.wav")
                 tempWav.writeBytes(wavBytes)
                 withContext(Dispatchers.Main) {
                     if (isPlayingPreview) {
                         stopAudioPlayer()
-                        mediaPlayer = MediaPlayer().apply {
-                            setDataSource(tempWav.absolutePath)
-                            prepare()
-                            seekTo((previewTimeSec * 1000).toInt())
-                            start()
+                        try {
+                            mediaPlayer = MediaPlayer().apply {
+                                setDataSource(tempWav.absolutePath)
+                                prepareAsync()
+                                setOnPreparedListener { mp ->
+                                    if (isPlayingPreview) {
+                                        val seekMs = (previewTimeSec * 1000).toInt().coerceAtMost(mp.duration)
+                                        if (seekMs > 0) {
+                                            mp.seekTo(seekMs)
+                                        }
+                                        mp.start()
+                                    }
+                                }
+                                setOnError { _, what, extra ->
+                                    errorMessage = "خطأ في مشغل الصوت ($what, $extra)"
+                                    true
+                                }
+                            }
+                        } catch (e: Exception) {
+                            errorMessage = "تعذر تشغيل المعاينة الصوتية: ${e.message}"
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    errorMessage = "خطأ في دمج الصوت: ${e.message}"
+                }
             }
         }
 

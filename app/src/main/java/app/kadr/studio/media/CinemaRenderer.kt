@@ -479,26 +479,46 @@ object CinemaRenderer {
             val bytes = file.readBytes()
             if (bytes.size < 44) return null
             val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val srcRate = bb.getInt(24).coerceAtLeast(8000)
-            val channels = bb.getShort(22).toInt().coerceAtLeast(1)
+            
+            // Validate RIFF and WAVE headers if present
+            val riffHeader = String(bytes, 0, 4, Charsets.US_ASCII)
+            val waveHeader = String(bytes, 8, 4, Charsets.US_ASCII)
+            
+            var srcRate = 22050
+            var channels = 1
             var dataOffset = 44
-            var pos = 12
-            while (pos + 8 <= bytes.size) {
-                val id = String(bytes, pos, 4, Charsets.US_ASCII)
-                val size = bb.getInt(pos + 4).coerceAtLeast(0)
-                if (id == "data") {
-                    dataOffset = pos + 8
-                    break
+            var dataSize = bytes.size - 44
+
+            if (riffHeader == "RIFF" && waveHeader == "WAVE") {
+                var pos = 12
+                while (pos + 8 <= bytes.size) {
+                    val id = String(bytes, pos, 4, Charsets.US_ASCII)
+                    val size = bb.getInt(pos + 4)
+                    if (id == "fmt " && pos + 16 <= bytes.size) {
+                        channels = bb.getShort(pos + 10).toInt().coerceAtLeast(1)
+                        srcRate = bb.getInt(pos + 12).coerceAtLeast(8000)
+                    } else if (id == "data") {
+                        dataOffset = pos + 8
+                        dataSize = if (size > 0 && pos + 8 + size <= bytes.size) size else (bytes.size - dataOffset)
+                        break
+                    }
+                    val nextPos = pos + 8 + size + (size and 1)
+                    if (nextPos <= pos) break // prevent infinite loop if size is malformed
+                    pos = nextPos
                 }
-                pos += 8 + size + (size and 1)
             }
-            val sampleCount = (bytes.size - dataOffset) / (2 * channels)
-            if (sampleCount <= 0) return null
+
+            val bytesPerSample = 2 * channels
+            val sampleCount = dataSize / bytesPerSample
+            if (sampleCount <= 0 || dataOffset + sampleCount * bytesPerSample > bytes.size) return null
 
             val srcMono = FloatArray(sampleCount)
             for (i in 0 until sampleCount) {
-                val sampleShort = bb.getShort(dataOffset + i * 2 * channels)
-                srcMono[i] = sampleShort / 32768f
+                val sampleOffset = dataOffset + i * bytesPerSample
+                if (sampleOffset + 2 <= bytes.size) {
+                    val sampleShort = bb.getShort(sampleOffset)
+                    srcMono[i] = sampleShort / 32768f
+                }
             }
             if (srcRate == targetRate) return srcMono
 
@@ -513,7 +533,7 @@ object CinemaRenderer {
                 out[i] = srcMono[idx0] * (1f - frac) + srcMono[idx1] * frac
             }
             out
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             null
         }
     }
