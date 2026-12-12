@@ -606,7 +606,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 setOnPreparedListener { mp ->
                     mp.start()
                 }
-                setOnError { _, what, extra ->
+                setOnErrorListener { _, what, extra ->
                     errorMessage = "تعذر تشغيل ملف الصوت ($what, $extra)"
                     true
                 }
@@ -700,7 +700,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                                         mp.start()
                                     }
                                 }
-                                setOnError { _, what, extra ->
+                                setOnErrorListener { _, what, extra ->
                                     errorMessage = "خطأ في مشغل الصوت ($what, $extra)"
                                     true
                                 }
